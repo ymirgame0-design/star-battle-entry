@@ -3,6 +3,7 @@ import sys
 
 
 def solve(n, s, regs):
+    # Star Battle exact search; keep the public file protocol unchanged.
     size = n * n
     full = (1 << size) - 1
 
