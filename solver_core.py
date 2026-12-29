@@ -1,25 +1,21 @@
 import os
 
 
-def solve(n, s, regs):
+def solve(n, s, regions):
     size = n * n
     full = (1 << size) - 1
-
-    row_mask = [0] * n
-    col_mask = [0] * n
-    reg_mask = [0] * n
-
+    row_bits = [0] * n
+    col_bits = [0] * n
+    region_bits = [0] * n
     for r in range(n):
         for c in range(n):
             i = r * n + c
             bit = 1 << i
-            row_mask[r] |= bit
-            col_mask[c] |= bit
-            reg_mask[regs[r][c]] |= bit
-
-    units = row_mask + col_mask + reg_mask
-
-    nb = [0] * size
+            row_bits[r] |= bit
+            col_bits[c] |= bit
+            region_bits[regions[r][c]] |= bit
+    groups = row_bits + col_bits + region_bits
+    adjacent = [0] * size
     for r in range(n):
         for c in range(n):
             i = r * n + c
@@ -32,7 +28,7 @@ def solve(n, s, regs):
                     cc = c + dc
                     if 0 <= rr < n and 0 <= cc < n:
                         m |= 1 << (rr * n + cc)
-            nb[i] = m
+            adjacent[i] = m
 
     def bits(m):
         while m:
@@ -40,12 +36,12 @@ def solve(n, s, regs):
             yield b
             m ^= b
 
-    def propagate(cand, stars):
+    def propagate(avail, picked):
         while True:
             changed = False
-            for u in units:
-                st = stars & u
-                c = cand & u
+            for u in groups:
+                st = picked & u
+                c = avail & u
                 k = st.bit_count()
                 if k > s:
                     return None
@@ -57,60 +53,60 @@ def solve(n, s, regs):
                 if k + cc == s:
                     for b in bits(c):
                         i = b.bit_length() - 1
-                        if not (cand & b):
+                        if not (avail & b):
                             return None
-                        cand &= ~b
-                        stars |= b
-                        cand &= ~nb[i]
+                        avail &= ~b
+                        picked |= b
+                        avail &= ~adjacent[i]
                     changed = True
                     break
                 if k == s:
-                    cand &= ~u
+                    avail &= ~u
                     changed = True
                     break
             if not changed:
-                return cand, stars
+                return avail, picked
 
-    def dfs(cand, stars):
-        res = propagate(cand, stars)
+    def dfs(avail, picked):
+        res = propagate(avail, picked)
         if res is None:
             return None
-        cand, stars = res
-        if stars.bit_count() == n * s:
-            return stars
-        best_u = -1
-        best_slack = 99
-        best_cnt = 99
-        for u in units:
-            k = (stars & u).bit_count()
+        avail, picked = res
+        if picked.bit_count() == n * s:
+            return picked
+        pick_group = -1
+        pick_slack = 99
+        pick_count = 99
+        for u in groups:
+            k = (picked & u).bit_count()
             if k >= s:
                 continue
             need = s - k
-            c = (cand & u).bit_count()
+            c = (avail & u).bit_count()
             slack = c - need
             if slack < 0:
                 return None
-            if slack < best_slack or (slack == best_slack and c < best_cnt):
-                best_slack = slack
-                best_cnt = c
-                best_u = u
+            if slack < pick_slack or (slack == pick_slack and c < pick_count):
+                pick_slack = slack
+                pick_count = c
+                pick_group = u
                 if slack == 0:
                     break
-        if best_u < 0:
+        if pick_group < 0:
             return None
-        c = cand & best_u
+        c = avail & pick_group
         b = c & -c
         i = b.bit_length() - 1
-        r = dfs(cand & ~b & ~nb[i], stars | b)
+        r = dfs(avail & ~b & ~adjacent[i], picked | b)
         if r is not None:
             return r
-        return dfs(cand & ~b, stars)
+        return dfs(avail & ~b, picked)
 
-    stars = dfs(full, 0)
-    if stars is None:
+    picked = dfs(full, 0)
+    if picked is None:
         return None
     return [
-        ''.join('*' if stars >> (r * n + c) & 1 else '.' for c in range(n))
+        ''.join('*' if picked >> (r * n + c) & 1 else '.' for c in range(n))
         for r in range(n)
     ]
 
@@ -124,16 +120,16 @@ def run():
             data = f.read().split()
         t = int(data[0])
         p = 1
-        all_out = []
+        answer_lines = []
         for _ in range(t):
             n = int(data[p]); s = int(data[p + 1]); p += 2
-            regs = []
+            regions = []
             for r in range(n):
-                regs.append([int(x) for x in data[p:p + n]])
+                regions.append([int(x) for x in data[p:p + n]])
                 p += n
-            g = solve(n, s, regs)
+            g = solve(n, s, regions)
             if g is None:
                 raise SystemExit('no solution')
-            all_out.extend(g)
+            answer_lines.extend(g)
         with open(os.path.join(outp, fn[:-3] + '.out'), 'w') as f:
-            f.write('\n'.join(all_out) + '\n')
+            f.write('\n'.join(answer_lines) + '\n')
