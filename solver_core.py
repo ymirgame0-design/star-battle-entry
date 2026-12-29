@@ -1,135 +1,145 @@
-import os
+from os import environ, listdir
+from os.path import join
 
+STAR = '*'
+EMPTY = '.'
 
-def solve(n, s, regions):
-    size = n * n
-    full = (1 << size) - 1
-    row_bits = [0] * n
-    col_bits = [0] * n
-    region_bits = [0] * n
-    for r in range(n):
-        for c in range(n):
-            i = r * n + c
-            bit = 1 << i
-            row_bits[r] |= bit
-            col_bits[c] |= bit
-            region_bits[regions[r][c]] |= bit
-    groups = row_bits + col_bits + region_bits
-    adjacent = [0] * size
-    for r in range(n):
-        for c in range(n):
-            i = r * n + c
-            m = 0
-            for dr in (-1, 0, 1):
-                for dc in (-1, 0, 1):
-                    if dr == 0 and dc == 0:
-                        continue
-                    rr = r + dr
-                    cc = c + dc
-                    if 0 <= rr < n and 0 <= cc < n:
-                        m |= 1 << (rr * n + cc)
-            adjacent[i] = m
+def solve_board(side, need, area_ids):
+  cell_total = side * side
+  alive = (1 << cell_total) - 1
+  row_bits = [0] * side
+  col_bits = [0] * side
+  area_bits = [0] * side
+  for pos in range(cell_total):
+    rr, cc = divmod(pos, side)
+    marker = 1 << pos
+    row_bits[rr] |= marker
+    col_bits[cc] |= marker
+    area_bits[area_ids[rr][cc]] |= marker
+  scopes = row_bits + col_bits + area_bits
+  forbidden = [0] * cell_total
+  for pos in range(cell_total):
+    rr, cc = divmod(pos, side)
+    closes = 0
+    rr0 = max(0, rr - 1)
+    rr1 = min(side, rr + 2)
+    cc0 = max(0, cc - 1)
+    cc1 = min(side, cc + 2)
+    for nr in range(rr0, rr1):
+      for nc in range(cc0, cc1):
+        neighbor = nr * side + nc
+        if neighbor != pos:
+          closes |= 1 << neighbor
+    forbidden[pos] = closes
 
-    def bits(m):
-        while m:
-            b = m & -m
-            yield b
-            m ^= b
+  def bit_list(mask):
+    while mask:
+      low = mask & -mask
+      yield low
+      mask -= low
 
-    def propagate(avail, picked):
-        while True:
-            changed = False
-            for u in groups:
-                st = picked & u
-                c = avail & u
-                k = st.bit_count()
-                if k > s:
-                    return None
-                cc = c.bit_count()
-                if cc == 0:
-                    if k != s:
-                        return None
-                    continue
-                if k + cc == s:
-                    for b in bits(c):
-                        i = b.bit_length() - 1
-                        if not (avail & b):
-                            return None
-                        avail &= ~b
-                        picked |= b
-                        avail &= ~adjacent[i]
-                    changed = True
-                    break
-                if k == s:
-                    avail &= ~u
-                    changed = True
-                    break
-            if not changed:
-                return avail, picked
-
-    def dfs(avail, picked):
-        res = propagate(avail, picked)
-        if res is None:
+  def propagate(avail, taken):
+    while True:
+      moved = False
+      for scope in scopes:
+        inside_taken = taken & scope
+        inside_avail = avail & scope
+        used = inside_taken.bit_count()
+        if used > need:
+          return None
+        left = inside_avail.bit_count()
+        if left == 0:
+          if used != need:
             return None
-        avail, picked = res
-        if picked.bit_count() == n * s:
-            return picked
-        pick_group = -1
-        pick_slack = 99
-        pick_count = 99
-        for u in groups:
-            k = (picked & u).bit_count()
-            if k >= s:
-                continue
-            need = s - k
-            c = (avail & u).bit_count()
-            slack = c - need
-            if slack < 0:
-                return None
-            if slack < pick_slack or (slack == pick_slack and c < pick_count):
-                pick_slack = slack
-                pick_count = c
-                pick_group = u
-                if slack == 0:
-                    break
-        if pick_group < 0:
-            return None
-        c = avail & pick_group
-        b = c & -c
-        i = b.bit_length() - 1
-        r = dfs(avail & ~b & ~adjacent[i], picked | b)
-        if r is not None:
-            return r
-        return dfs(avail & ~b, picked)
+          continue
+        if used + left == need:
+          for spot_bit in bit_list(inside_avail):
+            idx = spot_bit.bit_length() - 1
+            if not (avail & spot_bit):
+              return None
+            avail &= ~spot_bit
+            taken |= spot_bit
+            avail &= ~forbidden[idx]
+          moved = True
+          break
+        if used == need:
+          avail &= ~scope
+          moved = True
+          break
+      if not moved:
+        return avail, taken
 
-    picked = dfs(full, 0)
-    if picked is None:
+  def descend(avail, taken):
+    reduced = propagate(avail, taken)
+    if reduced is None:
+      return None
+    avail, taken = reduced
+    if taken.bit_count() == side * need:
+      return taken
+    chosen_scope = None
+    chosen_rank = None
+    for scope in scopes:
+      present = (taken & scope).bit_count()
+      if present >= need:
+        continue
+      slots = (avail & scope).bit_count()
+      remaining = need - present
+      spare = slots - remaining
+      if spare < 0:
         return None
-    return [
-        ''.join('*' if picked >> (r * n + c) & 1 else '.' for c in range(n))
-        for r in range(n)
-    ]
+      key = (spare, slots)
+      if chosen_rank is None or key < chosen_rank:
+        chosen_rank = key
+        chosen_scope = scope
+        if spare == 0:
+          break
+    if chosen_scope is None:
+      return None
+    bits_here = avail & chosen_scope
+    pick = bits_here & -bits_here
+    idx = pick.bit_length() - 1
+    branch = descend(avail & ~pick & ~forbidden[idx], taken | pick)
+    if branch is not None:
+      return branch
+    return descend(avail & ~pick, taken)
 
+  result = descend(alive, 0)
+  if result is None:
+    return None
+  answer_rows = []
+  for rr in range(side):
+    current = []
+    for cc in range(side):
+      spot = rr * side + cc
+      current.append(STAR if result >> spot & 1 else EMPTY)
+    answer_rows.append(''.join(current))
+  return answer_rows
 
 def run():
-    inp = os.environ.get('MAKEFUN_INPUT_DIR') or '/input'
-    outp = os.environ.get('MAKEFUN_OUTPUT_DIR') or '/output'
-    files = [f for f in os.listdir(inp) if f.endswith('.in')]
-    for fn in sorted(files):
-        with open(os.path.join(inp, fn), 'r') as f:
-            data = f.read().split()
-        t = int(data[0])
-        p = 1
-        answer_lines = []
-        for _ in range(t):
-            n = int(data[p]); s = int(data[p + 1]); p += 2
-            regions = []
-            for r in range(n):
-                regions.append([int(x) for x in data[p:p + n]])
-                p += n
-            g = solve(n, s, regions)
-            if g is None:
-                raise SystemExit('no solution')
-            answer_lines.extend(g)
-        with open(os.path.join(outp, fn[:-3] + '.out'), 'w') as f:
-            f.write('\n'.join(answer_lines) + '\n')
+  source_dir = environ.get('MAKEFUN_INPUT_DIR') or '/input'
+  target_dir = environ.get('MAKEFUN_OUTPUT_DIR') or '/output'
+  for filename in sorted(listdir(source_dir)):
+    if not filename.endswith('.in'):
+      continue
+    tokens = open(join(source_dir, filename)).read().split()
+    puzzles = int(tokens[0])
+    cursor = 1
+    output_lines = []
+    for _ in range(puzzles):
+      side = int(tokens[cursor])
+      need = int(tokens[cursor + 1])
+      cursor += 2
+      area_ids = []
+      for _ in range(side):
+        area_ids.append([int(v) for v in tokens[cursor:cursor + side]])
+        cursor += side
+      solved = solve_board(side, need, area_ids)
+      if solved is None:
+        raise RuntimeError('unsolvable board')
+      output_lines.extend(solved)
+    destination = join(target_dir, filename[:-3] + '.out')
+    with open(destination, 'w') as handle:
+      handle.write('\n'.join(output_lines) + '\n')
+
+if __name__ == '__main__':
+  run()
